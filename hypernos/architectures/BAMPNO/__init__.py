@@ -1,4 +1,5 @@
 from .BAMPNO import BAMPNO
+from .BAMPNO_global import BAMPNO_global
 from .BAMPNO_parallel import ParallelBAMPNO
 from .BAMPNO_utilities import compute_modes, count_params_bampno
 from .chebyshev_utilities import (
