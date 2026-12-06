@@ -18,7 +18,8 @@ Clone of BAMPNO.py with two modifications of the integral layer
    bijection, parametrizing g with its expansion coefficients alpha (instead of its
    analysis coefficients gamma = T_N g) gives the same class of operators.
    (v, h)_omega = sum_m int_{hat Omega} (v o F_m)(h o F_m) omega is computed exactly from
-   the Chebyshev coefficients of v, which the layer already computes.
+   the Chebyshev coefficients of v, which the layer already computes, and it is divided by
+   (1, 1)_omega = n_patch * pi^2 (weighted average for h = 1; the constant is absorbed in B).
    Initialization: alpha and beta are the coefficients of the constant function 1
    (gamma-bar, beta-bar of the paper); B is random, drawn from its own generator so that
    all the other weights are initialized exactly as in BAMPNO.py.
@@ -393,7 +394,9 @@ class ChebyshevLayerGlobal(nn.Module):
 
         ## Orientation of the interfaces: sign (+1 or (-1)^k) for the bubble coefficients
         ## k = 2, ..., modes-1 of the second patch of each interface
-        bubble_sign = (-1.0) ** torch.arange(2, self.modes)
+        # (no bubble functions when modes <= 2)
+        n_bubbles = max(self.modes - 2, 0)
+        bubble_sign = (-1.0) ** torch.arange(2, 2 + n_bubbles)
         self.flipped = (
             flipped
             if flipped is not None
@@ -405,11 +408,13 @@ class ChebyshevLayerGlobal(nn.Module):
         for kind in ["horizontal", "vertical"]:
             signs = torch.stack(
                 [
-                    bubble_sign if flip else torch.ones(self.modes - 2)
+                    bubble_sign if flip else torch.ones(n_bubbles)
                     for flip in self.flipped[kind]
                 ]
-            ) if len(self.flipped[kind]) > 0 else torch.ones(0, self.modes - 2)
-            self.register_buffer(f"sign_{kind}", signs.view(-1, self.modes - 2, 1))
+            ) if len(self.flipped[kind]) > 0 else torch.ones(0, n_bubbles)
+            self.register_buffer(
+                f"sign_{kind}", signs.view(len(self.flipped[kind]), n_bubbles, 1)
+            )
 
         ## Global rank-one term
         self.global_term = global_term
@@ -433,6 +438,10 @@ class ChebyshevLayerGlobal(nn.Module):
             norms_1d = torch.full((self.modes,), torch.pi / 2)
             norms_1d[0] = torch.pi
             self.register_buffer("cheb_norms", torch.outer(norms_1d, norms_1d))
+            # (1, 1)_omega = n_patch * pi^2: (v, h)_omega is divided by it, so that for h = 1
+            # it is the weighted average of v, as in the averaging neural operators
+            # (the normalization constant is absorbed in B)
+            self.omega_measure = self.n_patch * torch.pi**2
 
         ## Move to device
         self.to(device)
@@ -488,8 +497,11 @@ class ChebyshevLayerGlobal(nn.Module):
         g_ba = self.global_sign * self.global_alpha[self.global_index]
         # Chebyshev coefficients of h: c^T = M^T c^Phi (in both directions)
         h_cheb = torch.einsum("ia,pij,jb->pab", M, h_ba, M)
-        # (v, h)_omega = sum_patches sum_k c^T_k(v) c^T_k(h) (T_k, T_k)_omega
-        vh = torch.einsum("bpklc,pkl->bc", x_cheb, h_cheb * self.cheb_norms)
+        # (v, h)_omega = sum_patches sum_k c^T_k(v) c^T_k(h) (T_k, T_k)_omega, divided by (1, 1)_omega
+        vh = (
+            torch.einsum("bpklc,pkl->bc", x_cheb, h_cheb * self.cheb_norms)
+            / self.omega_measure
+        )
         Bvh = vh @ self.global_B  # (n_batch, out_channels)
         return torch.einsum("pkl,bo->bpklo", g_ba, Bvh)
 
@@ -737,7 +749,9 @@ class BAMPNO_global(nn.Module):
 
         ## Orientation of the interfaces and global numbering of the basis functions
         self.fix_orientation = fix_orientation
-        self.global_term = global_term
+        # with modes = 1 there is one basis function per direction (no function on the other
+        # side of the edges), so there is no global numbering and no global term
+        self.global_term = global_term and self.modes >= 2
         self.global_seed = global_seed
         grid = self.get_grid(
             1,
