@@ -40,6 +40,7 @@ def plot_models_losses(
     loss_legend_bbox: Optional[Sequence[float]] = (0.0, 0.02),
     bottom_ylim: Optional[Union[float, int]] = None,
     show_convergence_reference: bool = False,
+    reference_scale: float = 1.0,
 ):
     """Plot multiple losses for multiple models.
 
@@ -61,6 +62,7 @@ def plot_models_losses(
         (across losses) for that model at the corresponding x.
     time_fmt : format string for time annotations, e.g. "{:.1f}h" or "{:.0f}s".
     show_convergence_reference : if True, add a reference line showing x^(-0.5) convergence rate.
+    reference_scale : factor multiplying the reference line (1 = through the geometric mean of the data).
     """
 
     sns.set_theme(style="whitegrid")
@@ -163,7 +165,7 @@ def plot_models_losses(
             data_geometric_mean = np.exp(np.mean(np.log(np.array(all_means)[np.array(all_means) > 0])))
             # Scale the reference to be visible: position it near the geometric mean at mid-range x
             x_mid = x_ref[len(x_ref) // 2]
-            C = data_geometric_mean * (x_mid ** 0.5)
+            C = reference_scale * data_geometric_mean * (x_mid ** 0.5)
         else:
             # Fallback if no data
             C = 1.0
